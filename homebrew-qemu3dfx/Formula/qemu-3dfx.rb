@@ -11,6 +11,7 @@ class Qemu3dfx < Formula
 
   # Build dependencies
   depends_on "cmake" => :build
+  depends_on "gpatch" => :build       # virgil3d patches (scripts/apply_qemu_patches.sh)
   depends_on "meson" => :build
   depends_on "ninja" => :build
   depends_on "pkg-config" => :build

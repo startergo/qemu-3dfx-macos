@@ -89,7 +89,7 @@ if [ ! -f "$(brew --prefix libepoxy)/include/epoxy/egl.h" ]; then
     exit 1
 fi
 
-brew install git wget meson ninja pkg-config \
+brew install git wget meson ninja pkg-config gpatch \
     capstone glib gettext gnutls libgcrypt libslirp libusb jpeg-turbo \
     lz4 opus sdl2 zstd swtpm libffi ncurses pixman sdl2_image \
     spice-protocol spice-server libx11 libxext libxfixes libxrandr \
