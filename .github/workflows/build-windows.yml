@@ -30,259 +30,6 @@ on:
         type: string
 
 jobs:
-  MINGW64-Windows:
-    runs-on: windows-latest
-    timeout-minutes: 180
-    env:
-      buildver: 'qemu-11.0.0'
-      qemu_ref: 'v11.0.0'
-      qemu_src_dir: 'qemu-11.0.0'
-      primary_patch: '00-qemu110x-mesa-glide.patch'
-      mspkg: 'mingw-w64-x86_64'
-      branch: ${{ github.ref_name }}
-
-    steps:
-    - name: Checkout repo
-      uses: actions/checkout@v4
-
-    - name: Initialize submodules
-      shell: bash
-      run: |
-        git submodule update --init --recursive
-        SUBMODULE_COMMIT=$(cd qemu-3dfx-arch && git rev-parse --short HEAD)
-        echo "qemu-3dfx-arch submodule at: ${SUBMODULE_COMMIT}"
-
-    - name: Set up commit ID
-      shell: bash
-      run: |
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
-          COMMIT_FULL="${{ github.event.inputs.commit_id }}"
-        else
-          COMMIT_SHORT=$(git rev-parse --short HEAD)
-          COMMIT_FULL=$(git rev-parse HEAD)
-        fi
-        echo "COMMIT_SHORT=${COMMIT_SHORT}" >> $GITHUB_ENV
-        echo "COMMIT_FULL=${COMMIT_FULL}" >> $GITHUB_ENV
-        echo "Main repo commit: ${COMMIT_SHORT}"
-
-    - name: Setup MSYS2
-      uses: msys2/setup-msys2@v2
-      with:
-        msystem: MINGW64
-        update: true
-        install: >-
-          base
-          base-devel
-          dos2unix
-          gcc
-          git
-          make
-          ninja
-          patch
-          python
-          rsync
-          wget
-          zstd
-          ${{ env.mspkg }}-python
-          ${{ env.mspkg }}-python-distlib
-          ${{ env.mspkg }}-python-pip
-          ${{ env.mspkg }}-python-setuptools
-          ${{ env.mspkg }}-python-sphinx
-          ${{ env.mspkg }}-python-sphinx_rtd_theme
-          ${{ env.mspkg }}-angleproject
-          ${{ env.mspkg }}-autotools
-          ${{ env.mspkg }}-binutils
-          ${{ env.mspkg }}-toolchain
-          ${{ env.mspkg }}-tools
-          ${{ env.mspkg }}-7zip
-          ${{ env.mspkg }}-cairo
-          ${{ env.mspkg }}-capstone
-          ${{ env.mspkg }}-curl
-          ${{ env.mspkg }}-cyrus-sasl
-          ${{ env.mspkg }}-dtc
-          ${{ env.mspkg }}-expat
-          ${{ env.mspkg }}-fontconfig
-          ${{ env.mspkg }}-freetype
-          ${{ env.mspkg }}-gcc
-          ${{ env.mspkg }}-gdk-pixbuf2
-          ${{ env.mspkg }}-gettext-runtime
-          ${{ env.mspkg }}-gettext-tools
-          ${{ env.mspkg }}-glib2
-          ${{ env.mspkg }}-gnutls
-          ${{ env.mspkg }}-gst-libav
-          ${{ env.mspkg }}-gst-plugins-ugly
-          ${{ env.mspkg }}-gtk3
-          ${{ env.mspkg }}-gtk-vnc
-          ${{ env.mspkg }}-jack2
-          ${{ env.mspkg }}-libcacard
-          ${{ env.mspkg }}-libgcrypt
-          ${{ env.mspkg }}-libepoxy
-          ${{ env.mspkg }}-libnfs
-          ${{ env.mspkg }}-libpng
-          ${{ env.mspkg }}-libslirp
-          ${{ env.mspkg }}-libssh
-          ${{ env.mspkg }}-libssh2
-          ${{ env.mspkg }}-libtasn1
-          ${{ env.mspkg }}-libusb
-          ${{ env.mspkg }}-libxml2
-          ${{ env.mspkg }}-lz4
-          ${{ env.mspkg }}-lzo2
-          ${{ env.mspkg }}-meson
-          ${{ env.mspkg }}-msitools
-          ${{ env.mspkg }}-ncurses
-          ${{ env.mspkg }}-nettle
-          ${{ env.mspkg }}-ninja
-          ${{ env.mspkg }}-pcre2
-          ${{ env.mspkg }}-pixman
-          ${{ env.mspkg }}-pkgconf
-          ${{ env.mspkg }}-pulseaudio
-          ${{ env.mspkg }}-SDL2
-          ${{ env.mspkg }}-SDL2_image
-          ${{ env.mspkg }}-SDL2_sound
-          ${{ env.mspkg }}-snappy
-          ${{ env.mspkg }}-spice
-          ${{ env.mspkg }}-spice-gtk
-          ${{ env.mspkg }}-spice-protocol
-          ${{ env.mspkg }}-usbredir
-          ${{ env.mspkg }}-xz
-          ${{ env.mspkg }}-zlib
-          ${{ env.mspkg }}-zstd
-
-    - name: Fetching QEMU source
-      continue-on-error: true
-      shell: msys2 {0}
-      run: |
-        echo "Cloning QEMU source"
-        git clone --depth 1 --branch "${{ env.qemu_ref }}" https://github.com/qemu/qemu.git "${{ env.qemu_src_dir }}"
-        cd "${{ env.qemu_src_dir }}"
-        echo "Fetched QEMU tag: $(git describe --tags)"
-
-    - name: Patching build
-      shell: msys2 {0}
-      run: |
-        echo "Applying qemu-3dfx patch stack"
-        cd qemu-3dfx-arch
-        PATCH_ARGS=(
-          scripts/apply_qemu_patches.sh
-          --src-dir "../${{ env.qemu_src_dir }}"
-          --primary-patch "${{ env.primary_patch }}"
-        )
-        if [[ "${{ github.event.inputs.apply_experimental }}" == "true" ]]; then
-          PATCH_ARGS+=(--with-qemu-exp)
-          echo "Experimental patches ENABLED"
-        else
-          echo "Experimental patches DISABLED"
-        fi
-        bash "${PATCH_ARGS[@]}"
-
-        # Re-sign with main repo commit from the QEMU source directory
-        echo "Re-signing with main repo commit: ${{ env.COMMIT_SHORT }}"
-        cd "../${{ env.qemu_src_dir }}"
-        bash "../qemu-3dfx-arch/scripts/sign_commit" -git=".." "${{ env.COMMIT_SHORT }}"
-
-    - name: Build local virglrenderer package
-      shell: msys2 {0}
-      run: |
-        cd qemu-3dfx-arch/virgil3d/MINGW-packages
-        dos2unix PKGBUILD 000*.patch
-        makepkg-mingw -sCLfc --noconfirm
-        pacman -U --noconfirm mingw-w64-*.pkg.tar.zst
-        VIRGL_HDR="${MINGW_PREFIX}/include/virgl/virglrenderer.h"
-        sed -i 's|^#define VIRGL_EXPORT.*$|#define VIRGL_EXPORT __declspec(dllimport)|' "${VIRGL_HDR}"
-        grep -n '^#define VIRGL_EXPORT' "${VIRGL_HDR}"
-
-    - name: Pre-install Python dependencies
-      shell: msys2 {0}
-      run: |
-        python3 -m pip install pycotap sphinx sphinxcontrib-serializinghtml
-
-    - name: Create build directory
-      run: mkdir -p build
-
-    - name: Configure build
-      working-directory: ./build
-      shell: msys2 {0}
-      run: |
-        echo "Configuring build"
-        CFLAGS="${CFLAGS//-flto=auto/}"
-        CXXFLAGS="${CXXFLAGS//-flto=auto/}"
-        LDFLAGS="${LDFLAGS//-flto=auto/}"
-        sed -i 's/-Wl,--high-entropy-va/-Wl,--disable-high-entropy-va/g' ../${{ env.qemu_src_dir }}/meson.build
-        ../${{ env.qemu_src_dir }}/configure \
-          --target-list="x86_64-softmmu,i386-softmmu" \
-          --disable-guest-agent-msi \
-          --disable-guest-agent \
-          --disable-werror \
-          --disable-stack-protector \
-          --disable-rust \
-          --enable-whpx \
-          --enable-virglrenderer \
-          --enable-opengl \
-          --enable-gtk \
-          --enable-debug \
-          --enable-sdl \
-          --enable-sdl-image \
-          --enable-slirp \
-          --enable-spice \
-          --prefix=$(pwd)/../install_dir \
-          --extra-cflags="-O2" \
-          --extra-ldflags="-Wl,--disable-high-entropy-va -Wl,--disable-dynamicbase -Wl,--image-base,0x400000"
-
-    - name: Compile build
-      working-directory: ./build
-      shell: msys2 {0}
-      run: |
-        echo "Compiling Build"
-        ninja -j$(nproc)
-
-    - name: Compile Host Openglide
-      shell: msys2 {0}
-      run: |
-        cd qemu-3dfx-arch
-        git submodule update --init --recursive
-        cd wrappers/extra/openglide
-        dos2unix configure.ac Makefile.am
-        bash ./bootstrap
-        mkdir ../build && cd ../build
-        ../openglide/configure --disable-sdl && make
-        mkdir -p ../../../install_dir
-        cp -v .libs/libglide2x.dll ../../../install_dir/libglide2x.dll
-        cp -v .libs/libglide3x.dll ../../../install_dir/libglide3x.dll
-
-    - name: Installing build
-      working-directory: ./build
-      shell: msys2 {0}
-      run: |
-        echo "Installing build to output"
-        make install
-        cd ../install_dir
-        bash ../qemu-3dfx-arch/scripts/dll_extract
-        if [ -d ../build/bin ]; then
-          mkdir -p bin
-          cp -rv ../build/bin/* ./bin/
-        else
-          echo "No build/bin directory found; skipping bin staging"
-        fi
-        bash ../qemu-3dfx-arch/scripts/sign_binary
-        cat <<EOF > version.txt
-        QEMU-3dfx (Windows Build)
-        =================================================
-        GitHub Actions Artifact Build
-        ${{ env.branch }} Branch
-        Version ${{ env.buildver }}
-        Built using ${MSYSTEM}
-        Commit ${{ env.COMMIT_SHORT }}
-        EOF
-        unix2dos version.txt build-timestamp.txt
-        echo "Finished build at $(date)"
-
-    - name: Uploading build
-      uses: actions/upload-artifact@v4
-      with:
-        name: bin-windows-mingw64-${{ env.buildver }}-artifact
-        path: ./install_dir
-
   UCRT64-Windows:
     runs-on: windows-latest
     timeout-minutes: 180
@@ -536,21 +283,43 @@ jobs:
         name: bin-windows-ucrt64-${{ env.buildver }}-artifact
         path: ./install_dir
 
+  # Guest wrappers (32-bit Windows: 3dfx, Mesa, openglide/g2xwrap), built on Linux with the
+  # mingw-w64 i686 cross toolchain, as qemu-3dfx-arch's Wrappers job does since MSYS2 removed
+  # MINGW32 (mingw-w64-i686-tools gone on 2026-11-30). .github/scripts/build_wrappers_linux.sh is
+  # that job's script with this repository's commit stamped into the wrappers: the same
+  # COMMIT_SHORT the QEMU job re-signs its binaries with, so the wrappers match the QEMU build.
   Wrappers:
-    runs-on: windows-latest
-    timeout-minutes: 60
-
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    defaults:
+      run:
+        # Container steps default to `sh -e` (dash), which has no `-o pipefail`.
+        shell: bash
     steps:
+    # git first: actions/checkout needs it in the container for the submodules; without the CA
+    # certificates the submodule clone fails.
+    - name: Install git
+      run: |
+        set -euxo pipefail
+        apt-get update -qq
+        apt-get install -y --no-install-recommends git ca-certificates
+
     - name: Checkout repo
       uses: actions/checkout@v4
+      with:
+        submodules: recursive
 
-    - name: Initialize submodules
-      shell: bash
+    # The checkout belongs to the runner's user, the container's steps run as root: without this
+    # git refuses the repository ("detected dubious ownership").
+    - name: Trust the workspace for git
       run: |
-        git submodule update --init --recursive
+        set -euxo pipefail
+        git config --global --add safe.directory '*'
+        git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD
+        git -C "$GITHUB_WORKSPACE/qemu-3dfx-arch" rev-parse --short HEAD
 
     - name: Set up commit ID
-      shell: bash
       run: |
         if [ -n "${{ github.event.inputs.commit_id }}" ]; then
           COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
@@ -560,94 +329,21 @@ jobs:
         echo "COMMIT_SHORT=${COMMIT_SHORT}" >> $GITHUB_ENV
         echo "Main repo commit: ${COMMIT_SHORT}"
 
-    - name: Setup MSYS2
-      uses: msys2/setup-msys2@v2
-      with:
-        msystem: MINGW32
-        update: true
-        install: >-
-          base-devel
-          dos2unix
-          git
-          unzip
-          vim
-          wget
-          xorriso
-          mingw-w64-i686-autotools
-          mingw-w64-i686-binutils
-          mingw-w64-i686-gcc
-          mingw-w64-i686-tools
-
-    - name: Adding optional support
-      shell: msys2 {0}
+    - name: Install toolchain
       run: |
-        echo "initialize submodules"
-        cd qemu-3dfx-arch
-        git submodule update --init --recursive
-        echo "Downloading watcom"
-        wget -q https://github.com/open-watcom/open-watcom-v2/releases/download/2025-01-03-Build/ow-snapshot.tar.xz
-        echo "Downloading djgpp"
-        wget -q https://github.com/andrewwutw/build-djgpp/releases/download/v3.4/djgpp-mingw-gcc1220.zip
-        mkdir watcom
-        echo "Extracting watcom"
-        tar xf ow-snapshot.tar.xz -C watcom
-        echo "Extracting djgpp"
-        unzip djgpp-mingw-gcc1220.zip
-        cp -v djgpp/i586-pc-msdosdjgpp/bin/dxe* djgpp/bin
+        set -euxo pipefail
+        grep -vE "^[[:space:]]*(#|$)" qemu-3dfx-arch/.github/scripts/wrappers-apt-packages.txt | xargs apt-get install -y --no-install-recommends
 
-    - name: Compile wrappers
-      shell: msys2 {0}
-      run: |
-        echo "Adding Environment Variables"
-        export WATCOM=$(pwd)/qemu-3dfx-arch/watcom
-        export PATH=$WATCOM/binnt:$PATH:$WATCOM/binw:$PATH
-        export EDPATH=$WATCOM/eddat
-        export PATH=$(pwd)/qemu-3dfx-arch/djgpp/bin:$PATH
-        echo "Compiling 3dfx wrappers"
-        cd qemu-3dfx-arch/wrappers/3dfx
-        mkdir build && cd build
-        bash ../../../scripts/conf_wrapper
-        # Patch OVL Makefile to use main repo commit (it shells out to git directly)
-        sed -i 's/git rev-parse --short HEAD/echo ${{ env.COMMIT_SHORT }}/' ../ovl/Makefile
-        make GIT=${{ env.COMMIT_SHORT }}- && make clean
-        echo "Compiling Mesa wrappers"
-        cd ../../mesa
-        mkdir build && cd build
-        bash ../../../scripts/conf_wrapper
-        # Remove SOFTGPU CFLAGS filter to keep -march=x86-64-v2 optimizations
-        sed -i '/CFLAGS.*filter-out/d' Makefile
-        make all+ SOFTGPU=${{ env.COMMIT_SHORT }} && make clean
-        echo "Compiling Guest Openglide"
-        cd ../../extra/openglide/
-        dos2unix configure.ac Makefile.am
-        bash ./bootstrap
-        mkdir ../build && cd ../build
-        ../openglide/configure --disable-sdl && make
-        echo "Compiling g2xwrap"
-        cd ../g2xwrap
-        make
+    - name: Build wrappers
+      run: bash .github/scripts/build_wrappers_linux.sh
 
-    - name: Installing wrappers
-      shell: msys2 {0}
-      working-directory: ./qemu-3dfx-arch/wrappers/iso
+    - name: Check the commit stamp
       run: |
-        echo "Making Wrapper Disk"
-        mkdir -p wrapgl/icd wrapfx g2xwrap
-        cp -rf ../3dfx/build/*.{vxd,sys,dll,dxe,ovl,exe} ./wrapfx/
-        cp -rf ../mesa/build/*.{dll,exe} ./wrapgl/
-        cp -rf ../extra/g2xwrap/*.dll g2xwrap/
-        bash ../../scripts/sign_binary
-        # Override commit.txt with main repo commit (not submodule)
-        printf 'QEMU-3dfx-arch VMAddons ISO\n=================================================\nCommit ${{ env.COMMIT_SHORT }}\n\nrefer to readme.txt for more information\n' > commit.txt
-        cp ../texts/readme.txt readme.txt
-        cp ../../LICENSE license.txt
-        cp -rf ../texts/readme_icd.txt ../mesa/registry/*.reg wrapgl/icd
-        mv wrapgl/icd/readme_icd.txt wrapgl/icd/readme.txt
-        mv wrapgl/qmfxgl32.dll wrapgl/icd/qmfxgl32.dll
-        unix2dos commit.txt license.txt readme.txt autorun.inf open.bat wrapgl/icd/{readme.txt,*.reg}
-        cd ..
-        xorriso -as mkisofs -JR -V "VMWRAPPER-${{ env.COMMIT_SHORT }}" -o wrappers.iso iso
-        echo "Finished build at $(date)"
+        set -euo pipefail
+        grep -q "Commit ${COMMIT_SHORT}" qemu-3dfx-arch/wrappers/iso/commit.txt || { echo "::error::commit.txt does not name ${COMMIT_SHORT}"; exit 1; }
+        grep -raq "${COMMIT_SHORT}" qemu-3dfx-arch/wrappers/iso/wrapfx/ || { echo "::error::no 3dfx wrapper carries ${COMMIT_SHORT}"; exit 1; }
+        grep -raq "${COMMIT_SHORT}" qemu-3dfx-arch/wrappers/iso/wrapgl/ || { echo "::error::no Mesa wrapper carries ${COMMIT_SHORT}"; exit 1; }
+        echo "wrappers stamped with ${COMMIT_SHORT}"
 
     - name: Uploading wrappers
       uses: actions/upload-artifact@v4
@@ -658,7 +354,6 @@ jobs:
   Release:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true'
     needs:
-      - MINGW64-Windows
       - UCRT64-Windows
       - Wrappers
     runs-on: ubuntu-latest
@@ -700,7 +395,6 @@ jobs:
       run: |
         set -euxo pipefail
         cd artifacts
-        zip -qry ../bin-windows-mingw64-${{ env.buildver }}-artifact.zip bin-windows-mingw64-${{ env.buildver }}-artifact
         zip -qry ../bin-windows-ucrt64-${{ env.buildver }}-artifact.zip bin-windows-ucrt64-${{ env.buildver }}-artifact
         zip -qry ../wrappers-artifact.zip wrappers-artifact
 
@@ -713,7 +407,7 @@ jobs:
         - **Commit**: ${COMMIT_SHORT} — ${COMMIT_MSG}
         - **Build Date**: $(date +%Y-%m-%d)
 
-        Includes MINGW64 and UCRT64 Windows binaries plus guest wrapper ISO.
+        Includes UCRT64 Windows binaries plus guest wrapper ISO.
         EOF
 
     - name: Create GitHub Release
@@ -727,6 +421,5 @@ jobs:
         make_latest: false
         generate_release_notes: false
         files: |
-          bin-windows-mingw64-${{ env.buildver }}-artifact.zip
           bin-windows-ucrt64-${{ env.buildver }}-artifact.zip
           wrappers-artifact.zip
