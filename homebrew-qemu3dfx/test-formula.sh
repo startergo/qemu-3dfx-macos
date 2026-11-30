@@ -69,13 +69,25 @@ echo "Installing build tools and dependencies..."
 # Install ANGLE (provides libEGL.dylib, libGLESv2.dylib for macOS via Metal)
 brew tap startergo/gn
 brew tap startergo/angle
+brew tap startergo/libepoxy
+# Homebrew's tap trust: installing startergo/angle/angle by name trusts that
+# formula only, and Homebrew refuses to load its dependency startergo/gn/gn
+# from an untrusted tap. Trust the three formulae this build installs.
+if brew help trust >/dev/null 2>&1; then
+    brew trust --formula startergo/gn/gn startergo/angle/angle startergo/libepoxy/libepoxy
+fi
 brew install startergo/angle/angle || true
 brew link --overwrite angle 2>/dev/null || true
 
 # Install patched libepoxy with EGL 1.5 support on macOS
-brew tap startergo/libepoxy
 brew install startergo/libepoxy/libepoxy || true
 brew link --overwrite libepoxy 2>/dev/null || true
+# QEMU's configure needs epoxy/egl.h, which only the patched libepoxy ships;
+# stop here when Homebrew core's libepoxy (no EGL on macOS) got installed.
+if [ ! -f "$(brew --prefix libepoxy)/include/epoxy/egl.h" ]; then
+    echo "ERROR: $(brew --prefix libepoxy)/include/epoxy/egl.h missing: the patched startergo/libepoxy is not installed"
+    exit 1
+fi
 
 brew install git wget meson ninja pkg-config \
     capstone glib gettext gnutls libgcrypt libslirp libusb jpeg-turbo \
