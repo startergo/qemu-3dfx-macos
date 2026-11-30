@@ -404,7 +404,7 @@ mkdir -p "$GLIDE_SRC_DIR"
 
 echo "Downloading OpenGLide from qemu-xtra..."
 curl -L -o "$GLIDE_SRC_DIR/qemu-xtra.tar.gz" \
-    "https://github.com/startergo/qemu-xtra/archive/e1e9399f7551fc9d1f8f40d66ff89f94579ce2d1.tar.gz"
+    "https://github.com/startergo/qemu-xtra/archive/c9556f368e861b04046b35157b09d372111868d6.tar.gz"
 
 cd "$GLIDE_SRC_DIR"
 tar -xzf qemu-xtra.tar.gz
@@ -414,40 +414,11 @@ echo "Bootstrapping OpenGLide..."
 chmod +x bootstrap
 ./bootstrap
 
-# Set up GL headers from Homebrew mesa and mesa-glu
-INCLUDE_DIR="$GLIDE_SRC_DIR/include"
-mkdir -p "$INCLUDE_DIR/GL" "$INCLUDE_DIR/KHR"
-
-# Symlink GL headers from Homebrew mesa
-MESA_GL_INCLUDE="${BREW_PREFIX}/include/GL"
-MESA_KHR_INCLUDE="${BREW_PREFIX}/include/KHR"
-if [ -d "$MESA_GL_INCLUDE" ]; then
-    for header in "$MESA_GL_INCLUDE"/*.h; do
-        ln -sf "$header" "$INCLUDE_DIR/GL/$(basename "$header")"
-    done
-fi
-if [ -d "$MESA_KHR_INCLUDE" ]; then
-    for header in "$MESA_KHR_INCLUDE"/*.h; do
-        ln -sf "$header" "$INCLUDE_DIR/KHR/$(basename "$header")"
-    done
-fi
-
-# Symlink GL/glu.h from mesa-glu (may not be linked into HOMEBREW_PREFIX/include)
-MESA_GLU_GL="${BREW_PREFIX}/opt/mesa-glu/include/GL"
-if [ -d "$MESA_GLU_GL" ]; then
-    for header in "$MESA_GLU_GL"/*.h; do
-        ln -sf "$header" "$INCLUDE_DIR/GL/$(basename "$header")"
-    done
-fi
-
-echo "Configuring OpenGLide..."
-./configure --disable-sdl \
-    --prefix="$GLIDE_INSTALL_PREFIX" \
-    "CPPFLAGS=-I$INCLUDE_DIR -I${BREW_PREFIX}/include -I${BREW_PREFIX}/opt/mesa/include -I${BREW_PREFIX}/opt/mesa-glu/include" \
-    "CFLAGS=-I$INCLUDE_DIR -I${BREW_PREFIX}/include -I${BREW_PREFIX}/opt/mesa/include -I${BREW_PREFIX}/opt/mesa-glu/include" \
-    "CXXFLAGS=-I$INCLUDE_DIR -I${BREW_PREFIX}/include -I${BREW_PREFIX}/opt/mesa/include -I${BREW_PREFIX}/opt/mesa-glu/include" \
-    "LDFLAGS=-L${BREW_PREFIX}/lib" \
-    "LIBS=-lX11"
+# The SDL2 platform (platform/sdl): OpenGLide draws into the window QEMU hands
+# it (SDL_CreateWindowFrom on the NSWindow). --disable-sdl would select the
+# X11/GLX platform, which opens its own X display and needs XQuartz running.
+echo "Configuring OpenGLide (SDL2 platform)..."
+./configure --prefix="$GLIDE_INSTALL_PREFIX"
 
 echo "Building OpenGLide..."
 make
@@ -457,6 +428,12 @@ make install
 
 echo "Verifying Glide libraries:"
 ls -la "$GLIDE_INSTALL_PREFIX/lib/"*glide* 2>/dev/null || echo "  WARNING: No Glide libraries found"
+for glide_lib in libglide2x.0.dylib libglide3x.0.dylib; do
+    deps=$(otool -L "$GLIDE_INSTALL_PREFIX/lib/$glide_lib")
+    echo "$deps"
+    echo "$deps" | grep -q 'libSDL2' || { echo "ERROR: $glide_lib does not link SDL2 (X11 platform built?)"; exit 1; }
+    if echo "$deps" | grep -qE 'X11|libGL\.|libGLU'; then echo "ERROR: $glide_lib links X11/GLX"; exit 1; fi
+done
 echo
 
 # ── Step 6: Signing ─────────────────────────────────────────────────────

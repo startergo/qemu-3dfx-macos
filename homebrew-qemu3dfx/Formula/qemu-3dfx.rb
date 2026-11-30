@@ -70,8 +70,8 @@ class Qemu3dfx < Formula
 
   # OpenGLide resource for building host-side Glide libraries
   resource "openglide" do
-    url "https://github.com/startergo/qemu-xtra/archive/e1e9399f7551fc9d1f8f40d66ff89f94579ce2d1.tar.gz"
-    sha256 "85cf72ae9516c1d105fb2016bc55b56723ee9525a87bb0e994f88131d7e403c7"
+    url "https://github.com/startergo/qemu-xtra/archive/c9556f368e861b04046b35157b09d372111868d6.tar.gz"
+    sha256 "3d0be52e46a783cfc8150aed6741ba9bb2aacdea0a02c3be236e2a1ae8261ed1"
   end
 
   def install
@@ -308,45 +308,20 @@ class Qemu3dfx < Formula
       chmod 0o755, "bootstrap"
       system "./bootstrap"
 
-      # GL headers from Homebrew mesa (no XQuartz needed)
-      include_dir = glide_build_dir/"include"
-      gl_include_dir = include_dir/"GL"
-      khr_include_dir = include_dir/"KHR"
-      gl_include_dir.mkpath
-      khr_include_dir.mkpath
-
-      mesa_gl = "#{HOMEBREW_PREFIX}/include/GL"
-      if Dir.exist?(mesa_gl)
-        Dir.glob("#{mesa_gl}/*.h").each do |h|
-          (gl_include_dir/File.basename(h)).make_symlink(h)
-        end
-      end
-
-      mesa_khr = "#{HOMEBREW_PREFIX}/include/KHR"
-      if Dir.exist?(mesa_khr)
-        Dir.glob("#{mesa_khr}/*.h").each do |h|
-          (khr_include_dir/File.basename(h)).make_symlink(h)
-        end
-      end
-
-      # GL/glu.h from mesa-glu
-      mesa_glu_gl = "#{HOMEBREW_PREFIX}/opt/mesa-glu/include/GL"
-      if Dir.exist?(mesa_glu_gl)
-        Dir.glob("#{mesa_glu_gl}/*.h").each do |h|
-          (gl_include_dir/File.basename(h)).make_symlink(h)
-        end
-      end
-
-      system "./configure", "--disable-sdl",
-        "--prefix=#{prefix}",
-        "CPPFLAGS=-I#{include_dir} -I#{HOMEBREW_PREFIX}/include -I#{HOMEBREW_PREFIX}/opt/mesa/include -I#{HOMEBREW_PREFIX}/opt/mesa-glu/include",
-        "CFLAGS=-I#{include_dir} -I#{HOMEBREW_PREFIX}/include -I#{HOMEBREW_PREFIX}/opt/mesa/include -I#{HOMEBREW_PREFIX}/opt/mesa-glu/include",
-        "CXXFLAGS=-I#{include_dir} -I#{HOMEBREW_PREFIX}/include -I#{HOMEBREW_PREFIX}/opt/mesa/include -I#{HOMEBREW_PREFIX}/opt/mesa-glu/include",
-        "LDFLAGS=-L#{HOMEBREW_PREFIX}/lib",
-        "LIBS=-lX11"
+      # The SDL2 platform (platform/sdl): OpenGLide draws into the window QEMU
+      # hands it (SDL_CreateWindowFrom on the NSWindow). --disable-sdl would
+      # select the X11/GLX platform, which opens its own X display and needs
+      # XQuartz running.
+      system "./configure", "--prefix=#{prefix}"
 
       system "make"
       system "make", "install"
+
+      %w[libglide2x.0.dylib libglide3x.0.dylib].each do |glide_lib|
+        deps = Utils.safe_popen_read("otool", "-L", "#{lib}/#{glide_lib}")
+        odie "#{glide_lib} does not link SDL2 (X11 platform built?)" unless deps.include?("libSDL2")
+        odie "#{glide_lib} links X11/GLX" if deps.match?(/X11|libGL\.|libGLU/)
+      end
     end
   end
 
