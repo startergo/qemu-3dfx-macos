@@ -241,9 +241,11 @@ jobs:
         bash ./bootstrap
         mkdir ../build && cd ../build
         ../openglide/configure --disable-sdl && make
-        mkdir -p ../../../install_dir
-        cp -v .libs/libglide2x.dll ../../../install_dir/libglide2x.dll
-        cp -v .libs/libglide3x.dll ../../../install_dir/libglide3x.dll
+        # cwd: qemu-3dfx-arch/wrappers/extra/build; the uploaded install_dir is the repository's own,
+        # four levels up (upstream runs this step from its root, three levels up)
+        mkdir -p ../../../../install_dir
+        cp -v .libs/libglide2x.dll ../../../../install_dir/libglide2x.dll
+        cp -v .libs/libglide3x.dll ../../../../install_dir/libglide3x.dll
 
     - name: Installing build
       working-directory: ./build
