@@ -1,11 +1,17 @@
-name: Release QEMU-3dfx (Windows + macOS + wrappers, one commit)
+name: Build and release QEMU-3dfx
 
-# One run, one commit id: the Windows binaries (build-windows.yml), the macOS
-# package for arm64 (build-and-package.yml; no Intel package: the angle/libepoxy taps have arm64 bottles only) and the guest wrappers
-# are built here with the same COMMIT_SHORT, which QEMU's sign_commit and the
+# The one entry point of this repository's CI. Every job of a run builds with
+# one commit id, computed once (job `commit`): QEMU's sign_commit and the
 # wrappers' stamps (GIT=, the OVL stamp, SOFTGPU=, commit.txt, the ISO volume
-# name) carry. The wrappers only work with a QEMU of the same commit id, so
-# they are released together, under one tag, or not at all.
+# name) carry it, and the wrappers work only with a QEMU of the same id.
+#
+#   push / pull request: Windows UCRT64 QEMU, the guest wrappers, OpenGLide.
+#   manual run:          the same plus the macOS arm64 package; with publish,
+#                        one release with every asset under one tag.
+#
+# build-windows.yml and build-and-package.yml are called from here only
+# (workflow_call). No Intel macOS package: the startergo angle/libepoxy taps
+# publish arm64 bottles only.
 
 permissions:
   contents: write
@@ -14,9 +20,14 @@ permissions:
 
 on:
   push:
-    branches: [one-release]   # TEMPORARY: test runs of this branch, no publishing; removed before master
+  pull_request:
   workflow_dispatch:
     inputs:
+      macos:
+        description: Build the macOS arm64 package
+        required: false
+        default: true
+        type: boolean
       publish:
         description: Publish one GitHub release with every asset
         required: false
@@ -47,11 +58,12 @@ jobs:
     with:
       commit_id: ${{ needs.commit.outputs.short }}
       publish_release: false
-      apply_experimental: ${{ inputs.apply_experimental != false }}
+      apply_experimental: ${{ inputs.apply_experimental != false && github.event_name == 'workflow_dispatch' }}
     secrets: inherit
 
   macos:
     needs: commit
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     uses: ./.github/workflows/build-and-package.yml
     with:
       commit_id: ${{ needs.commit.outputs.short }}
@@ -61,8 +73,54 @@ jobs:
       auto_sign: false
     secrets: inherit
 
-  check-and-release:
+  # OpenGLide of this run, all builds in one artifact: host Glide for Windows
+  # QEMU (UCRT64), host Glide for macOS QEMU (SDL2 platform, when the macOS
+  # package is built) and the guest openglide/g2xwrap DLLs of the wrappers.
+  openglide:
+    name: OpenGLide
     needs: [commit, windows, macos]
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.macos.result != 'failure' }}
+    runs-on: ubuntu-latest
+    env:
+      SHORT: ${{ needs.commit.outputs.short }}
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+    - name: Collect and check
+      run: |
+        set -euo pipefail
+        out=openglide-$SHORT
+        mkdir -p $out/host-windows-x64 $out/guest-g2xwrap
+        fail=0
+        for f in libglide2x.dll libglide3x.dll; do
+          cp -v artifacts/bin-windows-ucrt64-*-artifact/$f $out/host-windows-x64/ \
+            || { echo "::error::Windows host OpenGLide $f missing"; fail=1; }
+        done
+        cp -v artifacts/wrappers-artifact/iso/g2xwrap/*.dll $out/guest-g2xwrap/ \
+          || { echo "::error::guest openglide/g2xwrap DLLs missing from the wrappers"; fail=1; }
+        if [ "${{ needs.macos.result }}" = success ]; then
+          t=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-arm64.tar.zst" | head -1)
+          [ -n "$t" ] || { echo "::error::no macOS arm64 package named with ${SHORT}"; exit 1; }
+          mkdir -p x $out/host-macos-arm64
+          tar --zstd -xf "$t" -C x --wildcards '*libglide*'
+          find x -name 'libglide*' -exec cp -av {} $out/host-macos-arm64/ \;
+          for f in libglide2x.0.dylib libglide3x.0.dylib; do
+            [ -e $out/host-macos-arm64/$f ] || { echo "::error::macOS host OpenGLide $f missing"; fail=1; }
+          done
+        fi
+        find $out -type f | sort
+        exit $fail
+    - uses: actions/upload-artifact@v4
+      with:
+        name: openglide-${{ needs.commit.outputs.short }}
+        path: openglide-${{ needs.commit.outputs.short }}
+
+  # The gate, then (manual run with publish) one release.
+  release:
+    name: Check and release
+    needs: [commit, windows, macos, openglide]
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.openglide.result == 'success' && needs.macos.result != 'failure' }}
     runs-on: ubuntu-latest
     env:
       SHORT: ${{ needs.commit.outputs.short }}
@@ -71,11 +129,9 @@ jobs:
       with:
         path: artifacts
 
-    # The gate: every asset carries the run's commit id, or nothing is released.
     - name: Check that every asset carries the commit id
       run: |
         set -euo pipefail
-        ls artifacts
         fail=0
         grep -q "Commit ${SHORT}" artifacts/wrappers-artifact/iso/commit.txt \
           || { echo "::error::wrappers commit.txt does not name ${SHORT}"; fail=1; }
@@ -83,28 +139,12 @@ jobs:
           || { echo "::error::no 3dfx wrapper carries ${SHORT}"; fail=1; }
         grep -raq "${SHORT}" artifacts/wrappers-artifact/iso/wrapgl/ \
           || { echo "::error::no Mesa wrapper carries ${SHORT}"; fail=1; }
-        for arch in arm64; do
-          n=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | wc -l)
-          [ "$n" -ge 1 ] || { echo "::error::no macOS ${arch} package named with ${SHORT}"; fail=1; }
-        done
         grep -raq "${SHORT}" artifacts/bin-windows-ucrt64-*-artifact/ \
           || { echo "::error::the Windows binaries do not carry ${SHORT}"; fail=1; }
-        # OpenGLide, all three builds: host Glide for Windows QEMU and for macOS QEMU (the SDL2
-        # platform, no X11), guest openglide/g2xwrap on the wrappers ISO.
-        for f in libglide2x.dll libglide3x.dll; do
-          ls artifacts/bin-windows-ucrt64-*-artifact/$f >/dev/null 2>&1 \
-            || { echo "::error::Windows host OpenGLide $f missing"; fail=1; }
-        done
-        for arch in arm64; do
-          t=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | head -1)
-          [ -n "$t" ] || continue
-          for f in libglide2x.0.dylib libglide3x.0.dylib; do
-            tar --zstd -tf "$t" | grep -q "lib/$f\$" \
-              || { echo "::error::macOS ${arch} host OpenGLide $f missing"; fail=1; }
-          done
-        done
-        ls artifacts/wrappers-artifact/iso/g2xwrap/*.dll >/dev/null 2>&1 \
-          || { echo "::error::guest openglide/g2xwrap DLLs missing from the wrappers"; fail=1; }
+        if [ "${{ needs.macos.result }}" = success ]; then
+          n=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-arm64.tar.zst" | wc -l)
+          [ "$n" -ge 1 ] || { echo "::error::no macOS arm64 package named with ${SHORT}"; fail=1; }
+        fi
         exit $fail
 
     - name: Pack the assets
@@ -115,31 +155,22 @@ jobs:
         for d in bin-windows-ucrt64-*-artifact; do zip -qry "../release/${d%-artifact}-${SHORT}.zip" "$d"; done
         cp wrappers-artifact/wrappers.iso "../release/wrappers-${SHORT}.iso"
         zip -qry "../release/wrappers-${SHORT}.zip" wrappers-artifact
+        zip -qry "../release/openglide-${SHORT}.zip" "openglide-${SHORT}"
         find . -name "qemu-*-3dfx-${SHORT}-darwin-*.tar.zst*" -exec cp {} ../release/ \;
-        # OpenGLide on its own, from the same run: host Windows, host macOS per arch, guest g2xwrap
-        (cd bin-windows-ucrt64-*-artifact && zip -q "../../release/openglide-host-windows-x64-${SHORT}.zip" libglide2x.dll libglide3x.dll)
-        for arch in arm64; do
-          t=$(find . -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | head -1)
-          [ -n "$t" ] || continue
-          mkdir -p "og-$arch" && tar --zstd -xf "$t" -C "og-$arch" --wildcards '*libglide*'
-          (cd "og-$arch" && zip -qry "../../release/openglide-host-macos-${arch}-${SHORT}.zip" .)
-        done
-        (cd wrappers-artifact/iso && zip -qry "../../../release/openglide-guest-g2xwrap-${SHORT}.zip" g2xwrap)
         cd ../release && sha256sum * > SHA256SUMS && ls -la
 
     - name: Publish one release
-      if: inputs.publish == true
+      if: github.event_name == 'workflow_dispatch' && inputs.publish && needs.macos.result == 'success'
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         tag="qemu-3dfx-$(date +%Y%m%d)-${SHORT}"
         cat > notes.md <<EOF
-        QEMU 3dfx built from commit ${SHORT}: Windows (UCRT64), macOS (arm64) and the guest
-        wrappers, all from this one run. The wrappers carry the same commit id as the QEMU binaries
-        and work only with a QEMU of that id. OpenGLide from the same run: host Glide for Windows
-        (also inside the Windows zip) and for macOS arm64 (SDL2 platform, also inside the macOS package),
-        and the guest openglide/g2xwrap DLLs (also on the wrappers ISO).
+        QEMU 3dfx built from commit ${SHORT}: Windows (UCRT64), macOS (arm64), the guest wrappers and
+        OpenGLide, all from this one run. The wrappers carry the same commit id as the QEMU binaries and
+        work only with a QEMU of that id. openglide-${SHORT}.zip holds host Glide for Windows and macOS
+        (also inside their packages) and the guest openglide/g2xwrap DLLs (also on the wrappers ISO).
         EOF
         gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "QEMU 3dfx ${SHORT}" --notes-file notes.md
