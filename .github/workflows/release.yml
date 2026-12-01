@@ -89,6 +89,22 @@ jobs:
         done
         grep -raq "${SHORT}" artifacts/bin-windows-ucrt64-*-artifact/ \
           || { echo "::error::the Windows binaries do not carry ${SHORT}"; fail=1; }
+        # OpenGLide, all three builds: host Glide for Windows QEMU and for macOS QEMU (the SDL2
+        # platform, no X11), guest openglide/g2xwrap on the wrappers ISO.
+        for f in libglide2x.dll libglide3x.dll; do
+          ls artifacts/bin-windows-ucrt64-*-artifact/$f >/dev/null 2>&1 \
+            || { echo "::error::Windows host OpenGLide $f missing"; fail=1; }
+        done
+        for arch in arm64 x86_64; do
+          t=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | head -1)
+          [ -n "$t" ] || continue
+          for f in libglide2x.0.dylib libglide3x.0.dylib; do
+            tar --zstd -tf "$t" | grep -q "lib/$f\$" \
+              || { echo "::error::macOS ${arch} host OpenGLide $f missing"; fail=1; }
+          done
+        done
+        ls artifacts/wrappers-artifact/iso/g2xwrap/*.dll >/dev/null 2>&1 \
+          || { echo "::error::guest openglide/g2xwrap DLLs missing from the wrappers"; fail=1; }
         exit $fail
 
     - name: Pack the assets
@@ -100,6 +116,15 @@ jobs:
         cp wrappers-artifact/wrappers.iso "../release/wrappers-${SHORT}.iso"
         zip -qry "../release/wrappers-${SHORT}.zip" wrappers-artifact
         find . -name "qemu-*-3dfx-${SHORT}-darwin-*.tar.zst*" -exec cp {} ../release/ \;
+        # OpenGLide on its own, from the same run: host Windows, host macOS per arch, guest g2xwrap
+        (cd bin-windows-ucrt64-*-artifact && zip -q "../../release/openglide-host-windows-x64-${SHORT}.zip" libglide2x.dll libglide3x.dll)
+        for arch in arm64 x86_64; do
+          t=$(find . -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | head -1)
+          [ -n "$t" ] || continue
+          mkdir -p "og-$arch" && tar --zstd -xf "$t" -C "og-$arch" --wildcards '*libglide*'
+          (cd "og-$arch" && zip -qry "../../release/openglide-host-macos-${arch}-${SHORT}.zip" .)
+        done
+        (cd wrappers-artifact/iso && zip -qry "../../../release/openglide-guest-g2xwrap-${SHORT}.zip" g2xwrap)
         cd ../release && sha256sum * > SHA256SUMS && ls -la
 
     - name: Publish one release
@@ -112,7 +137,9 @@ jobs:
         cat > notes.md <<EOF
         QEMU 3dfx built from commit ${SHORT}: Windows (UCRT64), macOS (arm64, x86_64) and the guest
         wrappers, all from this one run. The wrappers carry the same commit id as the QEMU binaries
-        and work only with a QEMU of that id.
+        and work only with a QEMU of that id. OpenGLide from the same run: host Glide for Windows
+        (also inside the Windows zip) and for macOS (SDL2 platform, also inside the macOS packages),
+        and the guest openglide/g2xwrap DLLs (also on the wrappers ISO).
         EOF
         gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
           --title "QEMU 3dfx ${SHORT}" --notes-file notes.md
