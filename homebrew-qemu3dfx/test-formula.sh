@@ -414,13 +414,17 @@ GLIDE_INSTALL_PREFIX="$INSTALL_PREFIX"
 rm -rf "$GLIDE_SRC_DIR"
 mkdir -p "$GLIDE_SRC_DIR"
 
-echo "Downloading OpenGLide from qemu-xtra..."
-curl -L -o "$GLIDE_SRC_DIR/qemu-xtra.tar.gz" \
-    "https://github.com/startergo/qemu-xtra/archive/c9556f368e861b04046b35157b09d372111868d6.tar.gz"
-
-cd "$GLIDE_SRC_DIR"
-tar -xzf qemu-xtra.tar.gz
-cd qemu-xtra-*/openglide
+# OpenGLide from the qemu-xtra submodule of this checkout (qemu-3dfx-arch/wrappers/extra), the
+# source the Windows host build and the guest wrappers use, so all three come from one qemu-xtra
+# commit. Copied out so that bootstrap/configure do not write into the submodule.
+XTRA_DIR="$REPO_ROOT/qemu-3dfx-arch/wrappers/extra"
+if [ ! -f "$XTRA_DIR/openglide/configure.ac" ]; then
+    echo "ERROR: $XTRA_DIR/openglide missing: run git submodule update --init --recursive" >&2
+    exit 1
+fi
+echo "OpenGLide from the submodule: qemu-xtra $(git -C "$XTRA_DIR" rev-parse --short HEAD 2>/dev/null || echo '?')"
+cp -R "$XTRA_DIR/openglide" "$GLIDE_SRC_DIR/openglide"
+cd "$GLIDE_SRC_DIR/openglide"
 
 echo "Bootstrapping OpenGLide..."
 chmod +x bootstrap
