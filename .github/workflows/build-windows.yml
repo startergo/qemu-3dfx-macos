@@ -28,6 +28,21 @@ on:
         required: false
         default: ''
         type: string
+  # Called by release.yml: one run builds Windows, macOS and the wrappers from one commit id.
+  workflow_call:
+    inputs:
+      publish_release:
+        required: false
+        default: false
+        type: boolean
+      apply_experimental:
+        required: false
+        default: true
+        type: boolean
+      commit_id:
+        required: false
+        default: ''
+        type: string
 
 jobs:
   UCRT64-Windows:
@@ -55,9 +70,9 @@ jobs:
     - name: Set up commit ID
       shell: bash
       run: |
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
-          COMMIT_FULL="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          COMMIT_SHORT="${{ inputs.commit_id }}"
+          COMMIT_FULL="${{ inputs.commit_id }}"
         else
           COMMIT_SHORT=$(git rev-parse --short HEAD)
           COMMIT_FULL=$(git rev-parse HEAD)
@@ -168,7 +183,7 @@ jobs:
           --src-dir "../${{ env.qemu_src_dir }}"
           --primary-patch "${{ env.primary_patch }}"
         )
-        if [[ "${{ github.event.inputs.apply_experimental }}" == "true" ]]; then
+        if [[ "${{ inputs.apply_experimental }}" == "true" ]]; then
           PATCH_ARGS+=(--with-qemu-exp)
           echo "Experimental patches ENABLED"
         else
@@ -321,8 +336,8 @@ jobs:
 
     - name: Set up commit ID
       run: |
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          COMMIT_SHORT="${{ inputs.commit_id }}"
         else
           COMMIT_SHORT=$(git rev-parse --short HEAD)
         fi
@@ -352,7 +367,7 @@ jobs:
         path: ./qemu-3dfx-arch/wrappers
 
   Release:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish_release == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.workflow == 'Build QEMU-3dfx for Windows'
     needs:
       - UCRT64-Windows
       - Wrappers
@@ -369,8 +384,8 @@ jobs:
 
     - name: Set up commit ID
       run: |
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          COMMIT_SHORT="${{ inputs.commit_id }}"
         else
           COMMIT_SHORT=$(git rev-parse --short HEAD)
         fi

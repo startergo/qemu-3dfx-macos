@@ -37,6 +37,29 @@ on:
         required: false
         default: ''
         type: string
+  # Called by release.yml: one run builds Windows, macOS and the wrappers from one commit id.
+  workflow_call:
+    inputs:
+      create_release:
+        required: false
+        default: false
+        type: boolean
+      target_arch:
+        required: false
+        default: 'arm64'
+        type: string
+      apply_experimental:
+        required: false
+        default: true
+        type: boolean
+      auto_sign:
+        required: false
+        default: false
+        type: boolean
+      commit_id:
+        required: false
+        default: ''
+        type: string
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
@@ -60,15 +83,15 @@ jobs:
     
     env:
       # Set commit-related environment variables globally for the job
-      QEMU_3DFX_COMMIT: ${{ github.event.inputs.commit_id != '' && github.event.inputs.commit_id || '' }}
-      QEMU_3DFX_EXPERIMENTAL_PATCHES: ${{ github.event.inputs.apply_experimental == 'true' || github.event.inputs.apply_experimental == 'True' || github.event.inputs.apply_experimental == '1' }}
+      QEMU_3DFX_COMMIT: ${{ inputs.commit_id != '' && inputs.commit_id || '' }}
+      QEMU_3DFX_EXPERIMENTAL_PATCHES: ${{ inputs.apply_experimental == true || inputs.apply_experimental == 'true' }}
     
     steps:
     - name: Check if this architecture should run
       id: should_run
       run: |
-        if [[ "${{ github.event.inputs.target_arch }}" == "universal" ]] || 
-           [[ "${{ github.event.inputs.target_arch }}" == "${{ matrix.arch }}" ]]; then
+        if [[ "${{ inputs.target_arch }}" == "universal" ]] || 
+           [[ "${{ inputs.target_arch }}" == "${{ matrix.arch }}" ]]; then
           echo "should_run=true" >> $GITHUB_OUTPUT
           echo "✅ Building ${{ matrix.arch }} architecture"
         else
@@ -102,11 +125,11 @@ jobs:
         echo "RUNNER_ARCH=${{ matrix.runner_arch }}" >> $GITHUB_ENV
         
         # Show which commit we're building
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          echo "🎯 Building with custom commit ID: ${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          echo "🎯 Building with custom commit ID: ${{ inputs.commit_id }}"
           # Use the custom commit ID directly (may not exist in current repo)
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
-          COMMIT_FULL="${{ github.event.inputs.commit_id }}"
+          COMMIT_SHORT="${{ inputs.commit_id }}"
+          COMMIT_FULL="${{ inputs.commit_id }}"
           echo "📋 Custom commit ID: ${COMMIT_FULL}"
           echo "ℹ️ Note: This commit ID is used for build identification and may not exist in current repository"
         else
@@ -123,7 +146,7 @@ jobs:
         echo "=== Commit Information ==="
         echo "Short hash: ${COMMIT_SHORT}"
         echo "Full hash: ${COMMIT_FULL}"
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
+        if [ -n "${{ inputs.commit_id }}" ]; then
           echo "Custom commit ID - commit details not available in current repository"
         else
           echo "Commit message: $(git log -1 --pretty=format:'%s' ${COMMIT_FULL})"
@@ -139,17 +162,17 @@ jobs:
       if: steps.should_run.outputs.should_run == 'true'
       run: |
         # Set commit identity for the sign_commit script
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          export COMMIT_ID_OVERRIDE="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          export COMMIT_ID_OVERRIDE="${{ inputs.commit_id }}"
           export QEMU_3DFX_COMMIT="${COMMIT_SHORT}"
-          echo "Using custom commit ID: ${{ github.event.inputs.commit_id }} (short: ${COMMIT_SHORT})"
+          echo "Using custom commit ID: ${{ inputs.commit_id }} (short: ${COMMIT_SHORT})"
         else
           export QEMU_3DFX_COMMIT="${COMMIT_SHORT}"
           echo "Using auto-detected commit ID: ${COMMIT_SHORT}"
         fi
         
         # Set experimental patch flag based on input
-        WORKFLOW_INPUT="${{ github.event.inputs.apply_experimental }}"
+        WORKFLOW_INPUT="${{ inputs.apply_experimental }}"
         # Convert to lowercase using tr for compatibility
         WORKFLOW_INPUT_LOWER=$(echo "${WORKFLOW_INPUT}" | tr '[:upper:]' '[:lower:]')
         case "${WORKFLOW_INPUT_LOWER}" in
@@ -542,8 +565,8 @@ jobs:
         echo "Runner Architecture: ${{ matrix.runner_arch }}" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
         echo "Package Type: Homebrew" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
         echo "Installation Path: /opt/homebrew" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
-        echo "Experimental Patches: ${{ github.event.inputs.apply_experimental || 'false' }}" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
-        echo "Auto-signed: ${{ github.event.inputs.auto_sign || 'false' }}" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
+        echo "Experimental Patches: ${{ inputs.apply_experimental || 'false' }}" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
+        echo "Auto-signed: ${{ inputs.auto_sign || 'false' }}" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
         echo "Repository: startergo/qemu-3dfx-macos" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
         echo "" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
         echo "3dfx support: Mesa GL pass-through via host-side Glide libraries" >> "${STAGE_DIR}/opt/homebrew/share/qemu-3dfx/build-info.txt"
@@ -562,7 +585,7 @@ jobs:
         echo "Total files: $(find "${STAGE_DIR}" -type f | wc -l)"
         
     - name: Auto-sign binaries (optional)
-      if: steps.should_run.outputs.should_run == 'true' && github.event.inputs.auto_sign == 'true'
+      if: steps.should_run.outputs.should_run == 'true' && inputs.auto_sign == true
       run: |
         echo "=== Auto-signing QEMU binaries ==="
         
@@ -570,10 +593,10 @@ jobs:
         cd "${STAGE_DIR}/opt/homebrew/sign"
         
         # Set environment variable for the signing script
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          export COMMIT_ID_OVERRIDE="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          export COMMIT_ID_OVERRIDE="${{ inputs.commit_id }}"
           export QEMU_3DFX_COMMIT="${COMMIT_SHORT}"
-          echo "Using custom commit ID for signing: ${{ github.event.inputs.commit_id }} (short: ${COMMIT_SHORT})"
+          echo "Using custom commit ID for signing: ${{ inputs.commit_id }} (short: ${COMMIT_SHORT})"
         else
           export QEMU_3DFX_COMMIT="${COMMIT_SHORT}"
           echo "Using auto-detected commit ID for signing: ${COMMIT_SHORT}"
@@ -651,10 +674,10 @@ jobs:
         include:
           - arch: arm64
             runner: macos-latest  # ARM64 (Apple Silicon)
-            should_run: ${{ github.event.inputs.target_arch == 'universal' || github.event.inputs.target_arch == 'arm64' }}
+            should_run: ${{ inputs.target_arch == 'universal' || inputs.target_arch == 'arm64' }}
           - arch: x86_64
             runner: macos-13      # Intel x86_64
-            should_run: ${{ github.event.inputs.target_arch == 'universal' || github.event.inputs.target_arch == 'x86_64' }}
+            should_run: ${{ inputs.target_arch == 'universal' || inputs.target_arch == 'x86_64' }}
         exclude:
           - should_run: false
     
@@ -666,8 +689,8 @@ jobs:
     - name: Set environment
       run: |
         # Use the same commit logic as the build job
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT=$(git rev-parse --short "${{ github.event.inputs.commit_id }}")
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          COMMIT_SHORT=$(git rev-parse --short "${{ inputs.commit_id }}")
         else
           COMMIT_SHORT=$(git rev-parse --short HEAD)
         fi
@@ -774,7 +797,7 @@ jobs:
     name: Create Release
     runs-on: macos-latest
     needs: build
-    if: github.event.inputs.create_release == 'true'
+    if: inputs.create_release == true
     
     steps:
     - name: Checkout repository
@@ -784,8 +807,8 @@ jobs:
     - name: Set environment
       run: |
         # Use the same commit logic as the build job
-        if [ -n "${{ github.event.inputs.commit_id }}" ]; then
-          COMMIT_SHORT="${{ github.event.inputs.commit_id }}"
+        if [ -n "${{ inputs.commit_id }}" ]; then
+          COMMIT_SHORT="${{ inputs.commit_id }}"
         else
           COMMIT_SHORT=$(git rev-parse --short HEAD)
         fi

@@ -1,0 +1,118 @@
+name: Release QEMU-3dfx (Windows + macOS + wrappers, one commit)
+
+# One run, one commit id: the Windows binaries (build-windows.yml), the macOS
+# packages for arm64 and x86_64 (build-and-package.yml) and the guest wrappers
+# are built here with the same COMMIT_SHORT, which QEMU's sign_commit and the
+# wrappers' stamps (GIT=, the OVL stamp, SOFTGPU=, commit.txt, the ISO volume
+# name) carry. The wrappers only work with a QEMU of the same commit id, so
+# they are released together, under one tag, or not at all.
+
+permissions:
+  contents: write
+  packages: read
+  actions: read
+
+on:
+  push:
+    branches: [one-release]   # TEMPORARY: test runs of this branch, no publishing; removed before master
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish one GitHub release with every asset
+        required: false
+        default: false
+        type: boolean
+      apply_experimental:
+        description: Apply experimental patches (SDL Clipboard)
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  commit:
+    runs-on: ubuntu-latest
+    outputs:
+      short: ${{ steps.c.outputs.short }}
+    steps:
+    - uses: actions/checkout@v4
+    - id: c
+      run: |
+        short=$(git rev-parse --short=7 HEAD)
+        echo "short=$short" >> "$GITHUB_OUTPUT"
+        echo "commit id for every asset of this run: $short"
+
+  windows:
+    needs: commit
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      commit_id: ${{ needs.commit.outputs.short }}
+      publish_release: false
+      apply_experimental: ${{ inputs.apply_experimental != false }}
+    secrets: inherit
+
+  macos:
+    needs: commit
+    uses: ./.github/workflows/build-and-package.yml
+    with:
+      commit_id: ${{ needs.commit.outputs.short }}
+      create_release: false
+      target_arch: universal
+      apply_experimental: ${{ inputs.apply_experimental != false }}
+      auto_sign: false
+    secrets: inherit
+
+  check-and-release:
+    needs: [commit, windows, macos]
+    runs-on: ubuntu-latest
+    env:
+      SHORT: ${{ needs.commit.outputs.short }}
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        path: artifacts
+
+    # The gate: every asset carries the run's commit id, or nothing is released.
+    - name: Check that every asset carries the commit id
+      run: |
+        set -euo pipefail
+        ls artifacts
+        fail=0
+        grep -q "Commit ${SHORT}" artifacts/wrappers-artifact/iso/commit.txt \
+          || { echo "::error::wrappers commit.txt does not name ${SHORT}"; fail=1; }
+        grep -raq "${SHORT}" artifacts/wrappers-artifact/iso/wrapfx/ \
+          || { echo "::error::no 3dfx wrapper carries ${SHORT}"; fail=1; }
+        grep -raq "${SHORT}" artifacts/wrappers-artifact/iso/wrapgl/ \
+          || { echo "::error::no Mesa wrapper carries ${SHORT}"; fail=1; }
+        for arch in arm64 x86_64; do
+          n=$(find artifacts -name "qemu-*-3dfx-${SHORT}-darwin-${arch}.tar.zst" | wc -l)
+          [ "$n" -ge 1 ] || { echo "::error::no macOS ${arch} package named with ${SHORT}"; fail=1; }
+        done
+        grep -raq "${SHORT}" artifacts/bin-windows-ucrt64-*-artifact/ \
+          || { echo "::error::the Windows binaries do not carry ${SHORT}"; fail=1; }
+        exit $fail
+
+    - name: Pack the assets
+      run: |
+        set -euo pipefail
+        mkdir -p release
+        cd artifacts
+        for d in bin-windows-ucrt64-*-artifact; do zip -qry "../release/${d%-artifact}-${SHORT}.zip" "$d"; done
+        cp wrappers-artifact/wrappers.iso "../release/wrappers-${SHORT}.iso"
+        zip -qry "../release/wrappers-${SHORT}.zip" wrappers-artifact
+        find . -name "qemu-*-3dfx-${SHORT}-darwin-*.tar.zst*" -exec cp {} ../release/ \;
+        cd ../release && sha256sum * > SHA256SUMS && ls -la
+
+    - name: Publish one release
+      if: inputs.publish == true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        tag="qemu-3dfx-$(date +%Y%m%d)-${SHORT}"
+        cat > notes.md <<EOF
+        QEMU 3dfx built from commit ${SHORT}: Windows (UCRT64), macOS (arm64, x86_64) and the guest
+        wrappers, all from this one run. The wrappers carry the same commit id as the QEMU binaries
+        and work only with a QEMU of that id.
+        EOF
+        gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          --title "QEMU 3dfx ${SHORT}" --notes-file notes.md
